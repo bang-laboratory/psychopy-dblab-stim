@@ -1,4 +1,6 @@
+import threading
 import time
+from collections import deque
 
 import evdev
 from psychopy import clock
@@ -40,6 +42,20 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         self._offset = min(
             time.clock_gettime(time.CLOCK_REALTIME) - clock.getTime() for _ in range(50)
         )
+        self.q: deque[evdev.InputEvent] = deque()
+        threading.Thread(target=self._reader, name="wacom-reader", daemon=True).start()
+
+    def _reader(self) -> None:
+        """SPSC ferry: kernel FIFO -> self.q, blocking.
+
+        read_loop() blocks in poll() on the device fd, so this thread costs
+        literally zero wakeups while the pen is idle.
+        """
+        for ev in self.dev.read_loop():
+            self.q.append(ev)
+        # except (OSError, ValueError):
+        #     # fd closed under us at shutdown, or device unplugged: exit quietly
+        #     return
 
     def drain(self) -> list[dict]:
         """All reports since last call as (psycho_time, state); [] if nothing new.
@@ -53,7 +69,8 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         samples, state = [], {}
         try:
             # doesn't wait for data to exist, aka a "non-blocking read"
-            for ev in self.dev.read():
+            while self.q:
+                ev = self.q.popleft()
                 if ev.type == evdev.ecodes.EV_SYN:
                     if ev.code == evdev.ecodes.SYN_DROPPED:
                         self.dropped_events += 1  # samples were lost; resync done below
