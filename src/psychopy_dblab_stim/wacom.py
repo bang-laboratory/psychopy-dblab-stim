@@ -19,6 +19,18 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         except FileNotFoundError:
             print("CRITICAL: wacom tablet not found")  # TODO integrate logging
         print(f"INFO: {self.dev.capabilities()=}")  # TODO: put this in log file
+
+        self.capabilities: dict[int, list[int] | dict[int, evdev.AbsInfo]] = {
+            k: v if all(isinstance(v2, int) for v2 in v) else {t[0]: t[1] for t in v}
+            for k, v in self.dev.capabilities().items()
+        }
+        print(f"INFO: {self.capabilities=}")  # TODO: put this in log file
+        assert 3 in self.capabilities.keys(), "Tablet must support EV_ABS event types"
+        assert 0 in self.capabilities[3].keys(), "Tablet must support ABS_X event codes"
+        assert 1 in self.capabilities[3].keys(), "Tablet must support ABS_Y event codes"
+        # x: self.capabilities[3][0] # event type 3, event code 0
+        # y: self.capabilities[3][1] # event type 3, event code 1
+
         if exclusive:
             self.dev.grab()  # desktop cursor frozen until close()
         self.dropped_events = 0  # overflow canary; should stay 0
@@ -28,7 +40,6 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         self._offset = min(
             time.clock_gettime(time.CLOCK_REALTIME) - clock.getTime() for _ in range(50)
         )
-        self.t0 = clock.getTime()
 
     def drain(self) -> list[dict]:
         """All reports since last call as (psycho_time, state); [] if nothing new.
@@ -60,7 +71,32 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
                     if n == "BTN_TOUCH":
                         self.is_pressed = ev.value  # NOTE: this means that drain() must be called before checking
         except BlockingIOError:
+            print("IOERROR, skipping")
             return []
+        return samples
+
+    def drain_rescale(self, samples: list[dict] | None = None) -> list[dict]:
+        """
+        Modifies samples in place
+        """
+        if samples is None:
+            samples = self.drain()
+            # print(f"Drained!, {len(samples)=}")
+
+        for idx in range(len(samples)):
+            if "ABS_X" in samples[idx]:
+                x = (samples[idx]["ABS_X"] - self.capabilities[3][0].max) / (
+                    self.capabilities[3][0].max - self.capabilities[3][0].min
+                )
+                # now rescale to -1, 1
+                samples[idx]["ABS_X"] = 2 * (x + 0.5)  # * 2 - 1
+
+            if "ABS_Y" in samples[idx]:
+                y = (samples[idx]["ABS_Y"] - self.capabilities[3][1].max) / (
+                    self.capabilities[3][1].max - self.capabilities[3][1].min
+                )
+                samples[idx]["ABS_Y"] = 2 * ((-y) - 0.5)  # -(y * 2 - 1)
+
         return samples
 
     def close(self):

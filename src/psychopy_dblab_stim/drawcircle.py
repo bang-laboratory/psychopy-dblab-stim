@@ -127,7 +127,7 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
 
     def handle_record_drawing(self):
         # wacom.drain() must be called before checking if pen is pressed down
-        samples = self.wacom.drain()
+        samples = self.wacom.drain_rescale()
         if self.wacom.is_pressed:
             if (
                 not self.in_ongoing_line
@@ -145,6 +145,7 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
                         closeShape=False,
                         lineWidth=self.__dict__["borderWidth"],
                         lineColor=self.lineColor,
+                        units="norm",
                     )
                 )
             elif len(self.drawing_vertices) == 0:
@@ -160,6 +161,7 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
                         closeShape=False,
                         lineWidth=self.__dict__["borderWidth"],
                         lineColor=self.lineColor,
+                        units="norm",
                     )
                 )
 
@@ -180,8 +182,9 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
                 #     0,
                 #     0,
                 # ]  # unpack tuple of (t, {data})
-                print(sample)
-                self.drawing_vertices[-1].append(sample)  # TODO: add rotation
+                if "ABS_X" in sample.keys() and "ABS_Y" in sample.keys():
+                    self.drawing_vertices[-1].append(sample)  # TODO: add rotation
+                    logger.debug(sample)
             #    (
             #         *pos,  # idx 0,1
             #         self.clock.getTime(),  # idx 2
@@ -276,7 +279,7 @@ class GrowablePoints:
 
     def __getitem__(self, i):
         """pretends to be a standard 2d ndarray"""
-        return self._buf.view((np.float64, len(self._buf.dtype)))[i]
+        return self._buf.view((np.float64, len(self._buf.dtype)))[: self._n, :][i]
 
     def __len__(self):
         return self._n
@@ -291,6 +294,18 @@ class GrowablePoints:
                 )
             case _:
                 raise TypeError("Only appending of a tuple or a dict is supported")
+
+    def extend(self, value: dict):
+        """Like append, but use the previous row as the default values when not all keys are provided"""
+        # assert isinstance(value, dict)
+        if self._n == 0:
+            self.append(value)
+        else:
+            data = self[self._n - 1]
+            for i, name in enumerate(self._buf.dtype.names):
+                if name in value.keys():
+                    data[i] = value[name]
+            self[self._n] = data
 
 
 def serialise_segment_list(segments: list[GrowablePoints]) -> str:
