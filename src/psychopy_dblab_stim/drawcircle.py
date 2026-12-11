@@ -172,6 +172,7 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
                         lineWidth=self.__dict__["borderWidth"],
                         lineColor=self.lineColor,
                         units="norm",
+                        autoLog=False,
                     )
                 )
 
@@ -213,7 +214,10 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
     def reset_drawing(self, reset_touch: bool = False):
 
         # empty input buffer
-        self.wacom.clear()
+        samples = self.wacom.clear()
+        for sample in samples:
+            if "ABS_PRESSURE" in sample:
+                self._touch = int(sample["ABS_PRESSURE"] > 0)
 
         # reset vertice buffers
         self.wacom_data = GrowablePoints(
