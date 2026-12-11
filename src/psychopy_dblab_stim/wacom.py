@@ -45,6 +45,8 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         self.q: deque[evdev.InputEvent] = deque(
             maxlen=300 * 60 * 10  # fps * seconds/minute * minutes
         )
+        self._state = {}
+
         self._reader_error: BaseException | None = None
         self._reader_thread = threading.Thread(
             target=self._reader, name="wacom-reader", daemon=True
@@ -86,7 +88,7 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         if self._reader_error is not None:
             raise RuntimeError("Wacom reader thread died") from self._reader_error
 
-        samples, state = [], {}
+        samples = []
         # consume events from deque, which is filled up by a background thread
         while self.q:
             ev = self.q.popleft()
@@ -97,17 +99,17 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
             if ev.type == evdev.ecodes.EV_SYN:
                 if ev.code == evdev.ecodes.SYN_DROPPED:
                     self.dropped_events += 1  # samples were lost; resync done below
-                    state = {}
+                    self._state = {}
                     logger.debug(f"Dropped a wacom event. {self.dropped_events=}")
                     continue
-                if state:
-                    state["TIMESTAMP"] = ev.timestamp() - self._offset
-                    samples.append(state)
-                    state = {}
+                if self._state:
+                    self._state["TIMESTAMP"] = ev.timestamp() - self._offset
+                    samples.append(self._state)
+                    self._state = {}
             elif ev.type in (evdev.ecodes.EV_ABS, evdev.ecodes.EV_KEY):
                 n = evdev.ecodes.bytype.get(ev.type, {}).get(ev.code, str(ev.code))
                 n = n[0] if isinstance(n, tuple) else n
-                state[n] = ev.value
+                self._state[n] = ev.value
                 if n == "BTN_TOUCH":
                     # NOTE: this means that drain() must be called before checking
                     self.is_pressed = ev.value
