@@ -42,8 +42,14 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         self._offset = min(
             time.clock_gettime(time.CLOCK_REALTIME) - clock.getTime() for _ in range(50)
         )
-        self.q: deque[evdev.InputEvent] = deque()
-        threading.Thread(target=self._reader, name="wacom-reader", daemon=True).start()
+        self.q: deque[evdev.InputEvent] = deque(
+            maxlen=300 * 60 * 10  # fps * seconds/minute * minutes
+        )
+        self._reader_error: BaseException | None = None
+        self._reader_thread = threading.Thread(
+            target=self._reader, name="wacom-reader", daemon=True
+        )
+        self._reader_thread.start()
 
     def _reader(self) -> None:
         """SPSC ferry: kernel FIFO -> self.q, blocking.
@@ -60,27 +66,39 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
                 # logger.debug(ev)
                 self.q.append(ev)
 
-        except Exception:
+        except BaseException as e:
+            self._reader_error = e
             logger.exception("reader thread died")
-            raise
         # except (OSError, ValueError):
         #     # fd closed under us at shutdown, or device unplugged: exit quietly
         #     return
+
+    @property
+    def reader_alive(self) -> bool:
+        return self._reader_error is None and self._reader_thread.is_alive()
 
     def drain(self) -> list[dict]:
         """All reports since last call as (psycho_time, state); [] if nothing new.
 
         Converts evdev events (data, sync) into "mouse" like events (click, move, etc)
         """
+
+        if self._reader_error is not None:
+            raise RuntimeError("Wacom reader thread died") from self._reader_error
+
         samples, state = [], {}
         # consume events from deque, which is filled up by a background thread
         while self.q:
             ev = self.q.popleft()
+            # TODO: is there a bug where there is an unfinished event in the
+            # queue, but we finish drain() and then in the next frame (drain
+            # call) we get an EV_SYN without its corresponding data?
             # logger.debug(ev)
             if ev.type == evdev.ecodes.EV_SYN:
                 if ev.code == evdev.ecodes.SYN_DROPPED:
                     self.dropped_events += 1  # samples were lost; resync done below
                     state = {}
+                    logger.debug(f"Dropped a wacom event. {self.dropped_events=}")
                     continue
                 if state:
                     state["TIMESTAMP"] = ev.timestamp() - self._offset
@@ -94,6 +112,7 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
                     # NOTE: this means that drain() must be called before checking
                     self.is_pressed = ev.value
             # don't do anything with EV_MISC events
+        logger.debug(f"Processed {len(samples)} evdev samples")
         return samples
 
     def drain_rescale(self, samples: list[dict] | None = None) -> list[dict]:

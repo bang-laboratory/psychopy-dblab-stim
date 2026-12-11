@@ -28,10 +28,6 @@ logger = logging.getLogger(__name__)
 logger.debug("Imported DrawCircle")
 
 
-def calc_angle_from_pos(coords: tuple, origin: tuple = (0, 0)) -> float:
-    return np.arctan2(coords[0] - origin[0], coords[0] - origin[0])
-
-
 class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
     """Combined visual stimulus and mouse input
 
@@ -340,7 +336,8 @@ class GrowablePoints:
             data = value
         else:
             # copy from previous row
-            data = self._buf[self._n - 1]
+            # data = self._buf[self._n - 1]
+            data = dict(zip(self._buf.dtype.names, self._buf[self._n - 1].tolist()))
             for i, name in enumerate(self._buf.dtype.names):
                 if name in value.keys():
                     data[i] = value[name]
