@@ -121,6 +121,7 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
         # wacom.drain() must be called before checking if pen is pressed down
         samples = self.wacom.drain_rescale()
         # 1. store data, advance segment counter
+        logger.debug(f"Receiving {len(samples)=} samples")
         for sample in samples:
             self.wacom_data.extend(sample)
             if "ABS_PRESSURE" in sample:
