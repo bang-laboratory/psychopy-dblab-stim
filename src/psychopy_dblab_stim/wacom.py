@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 from collections import deque
@@ -5,31 +6,30 @@ from collections import deque
 import evdev
 from psychopy import clock
 
+logger = logging.getLogger(__name__)
+
 
 class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mouse
     """frame-drained pen input: drain() once per frame, kernel-timestamped samples."""
 
     def __init__(
         self,
-        path: str = "/dev/input/by-id/usb-Wacom_Co._Ltd._Intuos_S_5FH00R2008742-event-mouse",
         clock: clock.MonotonicClock = clock.monotonicClock,
         exclusive: bool = False,
     ):
         self.clock = clock
-        try:
-            self.dev = evdev.InputDevice(path)
-        except FileNotFoundError:
-            print("CRITICAL: wacom tablet not found")  # TODO integrate logging
-        print(f"INFO: {self.dev.capabilities()=}")  # TODO: put this in log file
+        self.dev = _find_wacom_pen()
 
         self.capabilities: dict[int, list[int] | dict[int, evdev.AbsInfo]] = {
             k: v if all(isinstance(v2, int) for v2 in v) else {t[0]: t[1] for t in v}
             for k, v in self.dev.capabilities().items()
         }
-        print(f"INFO: {self.capabilities=}")  # TODO: put this in log file
+        logger.info(f"{self.capabilities=}")
         assert 3 in self.capabilities.keys(), "Tablet must support EV_ABS event types"
         assert 0 in self.capabilities[3].keys(), "Tablet must support ABS_X event codes"
         assert 1 in self.capabilities[3].keys(), "Tablet must support ABS_Y event codes"
+        logger.info(f"X capabilities: {self.capabilities[3][0]}")
+        logger.info(f"Y capabilities: {self.capabilities[3][1]}")
         # x: self.capabilities[3][0] # event type 3, event code 0
         # y: self.capabilities[3][1] # event type 3, event code 1
 
@@ -51,8 +51,18 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         read_loop() blocks in poll() on the device fd, so this thread costs
         literally zero wakeups while the pen is idle.
         """
-        for ev in self.dev.read_loop():
-            self.q.append(ev)
+        import logging
+
+        logger = logging.getLogger(__name__)
+        logger.debug("reading thread started")
+        try:
+            for ev in self.dev.read_loop():
+                # logger.debug(ev)
+                self.q.append(ev)
+
+        except Exception:
+            logger.exception("reader thread died")
+            raise
         # except (OSError, ValueError):
         #     # fd closed under us at shutdown, or device unplugged: exit quietly
         #     return
@@ -61,35 +71,29 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         """All reports since last call as (psycho_time, state); [] if nothing new.
 
         Converts evdev events (data, sync) into "mouse" like events (click, move, etc)
-
-        TODO: kernel buffer may not always be big enough; run background thread
-        to empty kernel buffer into growable userspace buffer to avoid losing events.
-
         """
         samples, state = [], {}
-        try:
-            # doesn't wait for data to exist, aka a "non-blocking read"
-            while self.q:
-                ev = self.q.popleft()
-                if ev.type == evdev.ecodes.EV_SYN:
-                    if ev.code == evdev.ecodes.SYN_DROPPED:
-                        self.dropped_events += 1  # samples were lost; resync done below
-                        state.clear()
-                        continue
-                    if state:
-                        state["TIMESTAMP"] = ev.timestamp() - self._offset
-                        samples.append(state)
-                        state = {}
-                elif ev.type in (evdev.ecodes.EV_ABS, evdev.ecodes.EV_KEY):
-                    n = evdev.ecodes.bytype.get(ev.type, {}).get(ev.code, str(ev.code))
-                    n = n[0] if isinstance(n, tuple) else n
-                    state[n] = ev.value
-                    # print(n, ev)
-                    if n == "BTN_TOUCH":
-                        self.is_pressed = ev.value  # NOTE: this means that drain() must be called before checking
-        except BlockingIOError:
-            print("IOERROR, skipping")
-            return []
+        # consume events from deque, which is filled up by a background thread
+        while self.q:
+            ev = self.q.popleft()
+            # logger.debug(ev)
+            if ev.type == evdev.ecodes.EV_SYN:
+                if ev.code == evdev.ecodes.SYN_DROPPED:
+                    self.dropped_events += 1  # samples were lost; resync done below
+                    state = {}
+                    continue
+                if state:
+                    state["TIMESTAMP"] = ev.timestamp() - self._offset
+                    samples.append(state)
+                    state = {}
+            elif ev.type in (evdev.ecodes.EV_ABS, evdev.ecodes.EV_KEY):
+                n = evdev.ecodes.bytype.get(ev.type, {}).get(ev.code, str(ev.code))
+                n = n[0] if isinstance(n, tuple) else n
+                state[n] = ev.value
+                if n == "BTN_TOUCH":
+                    # NOTE: this means that drain() must be called before checking
+                    self.is_pressed = ev.value
+            # don't do anything with EV_MISC events
         return samples
 
     def drain_rescale(self, samples: list[dict] | None = None) -> list[dict]:
@@ -98,21 +102,20 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
         """
         if samples is None:
             samples = self.drain()
-            # print(f"Drained!, {len(samples)=}")
 
         for idx in range(len(samples)):
             if "ABS_X" in samples[idx]:
                 x = (samples[idx]["ABS_X"] - self.capabilities[3][0].max) / (
                     self.capabilities[3][0].max - self.capabilities[3][0].min
                 )
-                # now rescale to -1, 1
-                samples[idx]["ABS_X"] = 2 * (x + 0.5)  # * 2 - 1
+                # now rescale to -1, 1 as expected by psychopy
+                samples[idx]["ABS_X"] = 2 * (x + 0.5)
 
             if "ABS_Y" in samples[idx]:
                 y = (samples[idx]["ABS_Y"] - self.capabilities[3][1].max) / (
                     self.capabilities[3][1].max - self.capabilities[3][1].min
                 )
-                samples[idx]["ABS_Y"] = 2 * ((-y) - 0.5)  # -(y * 2 - 1)
+                samples[idx]["ABS_Y"] = 2 * ((-y) - 0.5)
 
         return samples
 
@@ -128,3 +131,20 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
 
     def __exit__(self, *_):
         self.close()
+
+
+def _find_wacom_pen() -> evdev.InputDevice:
+    """Find the pen (digitizer) interface of any connected Wacom tablet."""
+    for path in evdev.list_devices():
+        try:
+            dev = evdev.InputDevice(path)
+        except OSError:
+            continue
+        if "wacom" not in (dev.name or "").lower():
+            continue
+        abs_caps = dev.capabilities(absinfo=False).get(evdev.ecodes.EV_ABS, ())
+        # logger.info(f"{path}, {abs_caps}")
+        if evdev.ecodes.ABS_PRESSURE in abs_caps and evdev.ecodes.ABS_X in abs_caps:
+            logger.debug("Wacom pen identified at " + str(path))
+            return dev
+    raise RuntimeError("No Wacom pen digitizer found (is the tablet connected?)")
