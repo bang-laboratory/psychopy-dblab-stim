@@ -182,6 +182,22 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
     def has_drawing_samples(self) -> bool:
         return len(self.wacom_data) > 0 and self.wacom_data[:, 5].any()
 
+    def first_touch_edge_timestamp(self, edge: str) -> float:
+        """TIMESTAMP (col 0) of the first pen-down ("down") or first pen-lift
+        ("up") row; NaN if that edge never occurred."""
+        data = self.wacom_data[:, :]
+        touch = data[:, 5] != 0
+        if edge == "down":
+            idx = np.flatnonzero(touch)
+            return data[idx[0], 0] if len(idx) else float("nan")
+        if edge == "up":
+            down = np.flatnonzero(touch)
+            if not len(down):
+                return float("nan")
+            up = np.flatnonzero(~touch[down[0] :])
+            return data[down[0] + up[0], 0] if len(up) else float("nan")
+        raise ValueError(f"edge must be 'down' or 'up', got {edge!r}")
+
     def drawing_correct_direction(self, desired_direction: str) -> bool:
         if len(self.wacom_data) < 2:
             return False  # not enough samples to determine direction
