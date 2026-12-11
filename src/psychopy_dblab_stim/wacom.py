@@ -37,7 +37,7 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
             self.dev.grab()  # desktop cursor frozen until close()
         self.dropped_events = 0  # overflow canary; should stay 0
         self.is_pressed = False
-        self._offset = clock.getLastResetTime()
+        self._offset = time.clock_gettime(time.CLOCK_MONOTONIC) - clock.getTime()
         self.q: deque[evdev.InputEvent] = deque(
             maxlen=300 * 60 * 10  # fps * seconds/minute * minutes
         )
