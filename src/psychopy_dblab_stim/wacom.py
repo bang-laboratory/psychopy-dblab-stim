@@ -140,6 +140,10 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
 
         return samples
 
+    def clear(self):
+        self.drain()
+        self._state = {}
+
     def close(self):
         try:
             self.dev.ungrab()

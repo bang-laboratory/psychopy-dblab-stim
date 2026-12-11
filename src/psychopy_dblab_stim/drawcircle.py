@@ -196,7 +196,7 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
     def reset_drawing(self, reset_touch: bool = False):
 
         # empty input buffer
-        self.wacom.drain()
+        self.wacom.clear()
 
         # reset vertice buffers
         self.wacom_data = GrowablePoints(
