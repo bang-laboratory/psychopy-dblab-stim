@@ -136,16 +136,14 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
                 # logger.debug(
                 #     f"{sample['ABS_PRESSURE']=}, {len(self.wacom_data)=}, {self._touch=}, {self.wacom_data[-2, 5]=}"
                 # )
-                if self._touch and (
-                    # first sample         or        prev sample was not pressed
-                    len(self.wacom_data) == 1 or not self.wacom_data[-2, 5]
-                ):
-                    # new line
-                    # logger.debug("New line!")
-                    prev_seg = (
-                        self.wacom_data[-2, 10] if len(self.wacom_data) > 1 else 0
-                    )
-                    self.wacom_data[-1, 10] = prev_seg + 1
+            if self._touch and (
+                # first sample         or        prev sample was not pressed
+                len(self.wacom_data) == 1 or not self.wacom_data[-2, 5]
+            ):
+                # new line
+                # logger.debug("New line!")
+                prev_seg = self.wacom_data[-2, 10] if len(self.wacom_data) > 1 else 0
+                self.wacom_data[-1, 10] = prev_seg + 1
             self.wacom_data[-1, 5] = self._touch
             rotation = np.atan2(self.wacom_data[-1, 1], self.wacom_data[-1, 2])
             self.wacom_data[-1, 8:10] = (
@@ -184,10 +182,14 @@ class DrawingCircle(BaseVisualStim, DraggingMixin, ColorMixin, ContainerMixin):
     def has_drawing_samples(self) -> bool:
         return len(self.wacom_data) > 0 and self.wacom_data[:, 5].any()
 
-    def first_touch_edge_timestamp(self, edge: str) -> float:
+    def first_touch_edge_timestamp(
+        self, edge: str, not_before: float | None = None
+    ) -> float:
         """TIMESTAMP (col 0) of the first pen-down ("down") or first pen-lift
         ("up") row; NaN if that edge never occurred."""
         data = self.wacom_data[:, :]
+        if not_before is not None:
+            data = data[data[:, 0] >= not_before, :]
         touch = data[:, 5] != 0
         if edge == "down":
             idx = np.flatnonzero(touch)

@@ -1,4 +1,6 @@
+import fcntl
 import logging
+import struct
 import threading
 import time
 from collections import deque
@@ -7,6 +9,9 @@ import evdev
 from psychopy import clock
 
 logger = logging.getLogger(__name__)
+
+
+EVIOCSCLOCKID = 0x400445A0  # _IOC(_IOC_WRITE, 'E', 0xa0, sizeof(unsigned int))
 
 
 class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mouse
@@ -19,6 +24,12 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
     ):
         self.clock = clock
         self.dev = _find_wacom_pen()
+        fcntl.ioctl(
+            self.dev.fd,
+            EVIOCSCLOCKID,
+            struct.pack("I", time.CLOCK_MONOTONIC),
+            True,
+        )
 
         self.capabilities: dict[int, list[int] | dict[int, evdev.AbsInfo]] = {
             k: v if all(isinstance(v2, int) for v2 in v) else {t[0]: t[1] for t in v}
@@ -37,7 +48,14 @@ class WacomPen:  # TODO: subclass from and live up to API of psychopy.event.mous
             self.dev.grab()  # desktop cursor frozen until close()
         self.dropped_events = 0  # overflow canary; should stay 0
         self.is_pressed = False
-        self._offset = time.clock_gettime(time.CLOCK_MONOTONIC) - clock.getTime()
+
+        t0 = clock.getLastResetTime()
+        delta = time.clock_gettime(time.CLOCK_REALTIME) - time.clock_gettime(
+            time.CLOCK_MONOTONIC
+        )
+        self._offset = t0 - delta
+        # self._offset = time.clock_gettime(time.CLOCK_MONOTONIC) - clock.getTime()
+
         self.q: deque[evdev.InputEvent] = deque(
             maxlen=300 * 60 * 10  # fps * seconds/minute * minutes
         )
