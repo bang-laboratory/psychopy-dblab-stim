@@ -336,11 +336,11 @@ class GrowablePoints:
             data = value
         else:
             # copy from previous row
-            # data = self._buf[self._n - 1]
             data = dict(zip(self._buf.dtype.names, self._buf[self._n - 1].tolist()))
-            for i, name in enumerate(self._buf.dtype.names):
+            # logger.debug(f"extending with: {data=}")
+            for name in self._buf.dtype.names:
                 if name in value.keys():
-                    data[i] = value[name]
+                    data[name] = value[name]
         self.append(data)
 
     def __str__(self) -> str:
